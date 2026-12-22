@@ -1,5 +1,5 @@
 #pragma once
-
+#include <vector>
 #include <volk.h>
 //
 #include <vk_mem_alloc.h>
@@ -11,40 +11,47 @@ namespace gfx {
         VmaAllocationCreateFlags allocation_flags = 0;
     };
 
-    struct TextureDesc {
-        const uint32_t width = 0, height = 0;
-        const VkFormat format = {};
-        const VkImageUsageFlags usage = 0;
-        const VmaAllocationCreateFlags allocation_flags = 0;
-    };
-
     struct Buffer {
         VkBuffer handle = nullptr;
-        void* mapped_data = nullptr;
         VmaAllocation allocation = nullptr;
+        void* mapped_data = nullptr;
         VkDeviceSize size = 0;
     };
 
-    struct Texture {
+    struct GpuImageDesc {
+        VkExtent3D extent = {};
+        VkFormat format = {};
+        VkImageUsageFlags usage = 0;
+    };
+
+    struct GpuImage {
         VkImage handle = nullptr;
         VkImageView view = nullptr;
         VmaAllocation allocation = nullptr;
-        VkExtent3D extent = {};
     };
+
+    struct Resources {
+        VkSampler default_sampler = nullptr;
+
+        std::vector<gfx::Buffer> mesh_vertex_buffer = {};
+        std::vector<gfx::Buffer> mesh_index_buffer = {};
+        std::vector<gfx::Buffer> staging_buffer_deletion_queue = {};
+
+        std::vector<gfx::GpuImage> images = {};
+        std::vector<VkDescriptorSet> material_descriptor_sets = {};
+    };
+
+    bool CreateSampler(const VkDevice logical_device, const VkPhysicalDeviceProperties2* device_properties, VkSampler* sampler);
+    void DestroySampler(const VkDevice logical_device, VkSampler* sampler);
 
     bool CreateBuffer(const VmaAllocator allocator, const BufferDesc* desc, Buffer* buffer);
     void DestroyBuffer(const VmaAllocator allocator, Buffer* buffer);
 
-    bool CreateTexture(const VkDevice logical_device, const VmaAllocator allocator, const TextureDesc* desc, Texture* texture);
-    void DestroyTexture(const VkDevice logical_device, const VmaAllocator allocator, Texture* texture);
-    void CmdTransitionImageLayout(
-        const VkCommandBuffer command_buffer, const VkImage image, const VkImageLayout old_layout, const VkImageLayout new_layout, const VkPipelineStageFlags2 src_stage_mask,
-        const VkPipelineStageFlags2 dst_stage_mask, const VkAccessFlags2 src_access_mask, const VkAccessFlags2 dst_access_mask, const VkImageAspectFlags aspect_flags
+    bool CreateGpuImage(const VmaAllocator allocator, const GpuImageDesc* desc, GpuImage* image);
+    void DestroyGpuImage(const VkDevice logical_device, const VmaAllocator allocator, GpuImage* image);
+
+    bool CreateGpuImageView(
+        const VkDevice logical_device, const VkFormat image_format, const VkImageAspectFlags aspect_flags, GpuImage* image
     );
-
-    bool CreateTextureView(const VkDevice logical_device, const VkFormat texture_format, const VkImageAspectFlags aspect_flags, Texture* texture);
-    void DestroyTextureView(const VkDevice logical_device, Texture* texture);
-
-    bool CreateSampler(const VkDevice logical_device, const VkPhysicalDeviceProperties2* device_properties, VkSampler* sampler);
-    void DestroySampler(const VkDevice logical_device, VkSampler* sampler);
+    void DestroyGpuImageView(const VkDevice logical_device, GpuImage* image);
 } // namespace gfx

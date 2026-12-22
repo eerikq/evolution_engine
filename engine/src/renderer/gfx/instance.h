@@ -1,19 +1,19 @@
 #pragma once
-
+#include <evo/core/types.h>
 #include <volk.h>
 
 namespace gfx {
     struct InstanceDesc {
         const char* app_name = "";
         const char* engine_name = "";
-        const uint32_t application_version = 0;
-        const uint32_t engine_version = 0;
-        const uint32_t vulkan_api_version = 0;
+        u32 application_version = 0;
+        u32 engine_version = 0;
+        u32 vulkan_api_version = 0;
 
-        const uint32_t validation_layers_count = 0;
+        u32 validation_layers_count = 0;
         const char* validation_layers = "";
 
-        const uint32_t extensions_count = 0;
+        u32 extensions_count = 0;
         const char* const* extensions;
     };
 

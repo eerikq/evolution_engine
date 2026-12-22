@@ -1,14 +1,14 @@
-#include <glm/glm.hpp>
+#include <evo/core/math.h>
+#include <evo/core/types.h>
 
 struct UniformBufferObject {
-    glm::mat4 model;
-    glm::mat4 view;
-    glm::mat4 proj;
+    vec4x4 view;
+    vec4x4 proj;
 
-    glm::vec3 sun_direction = {0.0f, 0.0f, 0.0f};
-    float ambient_intensity = 1.0f;
-    glm::vec3 sun_color = {1.0f, 1.0f, 1.0f};
-    float sun_intensity = 1.0f;
-    glm::vec3 camera_position = {0.0f, 0.0f, 0.0f};
-    float shininess = 0.5f;
+    vec3 sun_direction = {0.0f, 0.0f, 0.0f};
+    f32 ambient_intensity = 1.0f;
+    vec3 sun_color = {1.0f, 1.0f, 1.0f};
+    f32 sun_intensity = 1.0f;
+    vec3 camera_position = {0.0f, 0.0f, 0.0f};
+    f32 shininess = 0.5f;
 };

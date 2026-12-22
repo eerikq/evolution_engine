@@ -1,6 +1,6 @@
-#include "resources.h"
+#include "renderer/gfx/resources.h"
 
-#include "core/log.h"
+#include <evo/core/print.h>
 
 bool gfx::CreateBuffer(const VmaAllocator allocator, const BufferDesc* desc, Buffer* buffer) {
     VkBufferCreateInfo buffer_create_info = {
@@ -15,15 +15,17 @@ bool gfx::CreateBuffer(const VmaAllocator allocator, const BufferDesc* desc, Buf
     };
 
     VmaAllocationInfo allocation_info;
-    if (vmaCreateBuffer(allocator, &buffer_create_info, &allocation_create_info, &buffer->handle, &buffer->allocation, &allocation_info)) {
-        evoLog(PrintSeverity::Debug, "Failed to create buffer");
+    if (vmaCreateBuffer(
+            allocator, &buffer_create_info, &allocation_create_info, &buffer->handle, &buffer->allocation, &allocation_info
+        )) {
+        print::Error("Failed to create buffer");
         return false;
     }
 
     buffer->mapped_data = allocation_info.pMappedData;
     buffer->size = desc->size;
 
-    evoLog(PrintSeverity::Debug, "Created buffer");
+    print::Debug("Created buffer");
     return true;
 }
 void gfx::DestroyBuffer(const VmaAllocator allocator, Buffer* buffer) {
@@ -35,14 +37,12 @@ void gfx::DestroyBuffer(const VmaAllocator allocator, Buffer* buffer) {
     buffer->size = 0;
 }
 
-bool gfx::CreateTexture(const VkDevice logical_device, const VmaAllocator allocator, const TextureDesc* desc, Texture* texture) {
-    texture->extent = {desc->width, desc->height, 1};
-
+bool gfx::CreateGpuImage(const VmaAllocator allocator, const GpuImageDesc* desc, GpuImage* image) {
     VkImageCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_2D,
         .format = desc->format,
-        .extent = texture->extent,
+        .extent = desc->extent,
         .mipLevels = 1,
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,
@@ -53,20 +53,19 @@ bool gfx::CreateTexture(const VkDevice logical_device, const VmaAllocator alloca
     };
 
     VmaAllocationCreateInfo allocation_info = {
-        .flags = desc->allocation_flags,
+        .flags = 0,
         .usage = VMA_MEMORY_USAGE_AUTO,
     };
 
-    if (vmaCreateImage(allocator, &create_info, &allocation_info, &texture->handle, &texture->allocation, nullptr)) {
-        evoLog(PrintSeverity::Error, "Failed to create texture");
-        texture->extent = {};
+    if (vmaCreateImage(allocator, &create_info, &allocation_info, &image->handle, &image->allocation, nullptr)) {
+        print::Error("Failed to create texture");
         return false;
     }
 
-    evoLog(PrintSeverity::Debug, "Created texture");
-    return false;
+    print::Debug("Created texture");
+    return true;
 }
-void gfx::DestroyTexture(const VkDevice logical_device, const VmaAllocator allocator, Texture* texture) {
+void gfx::DestroyGpuImage(const VkDevice logical_device, const VmaAllocator allocator, GpuImage* texture) {
     if (texture->view != nullptr) {
         vkDestroyImageView(logical_device, texture->view, nullptr);
         texture->view = nullptr;
@@ -77,40 +76,9 @@ void gfx::DestroyTexture(const VkDevice logical_device, const VmaAllocator alloc
     texture->allocation = nullptr;
 }
 
-void gfx::CmdTransitionImageLayout(
-    const VkCommandBuffer command_buffer, const VkImage image, const VkImageLayout old_layout, const VkImageLayout new_layout, const VkPipelineStageFlags2 src_stage_mask,
-    const VkPipelineStageFlags2 dst_stage_mask, const VkAccessFlags2 src_access_mask, const VkAccessFlags2 dst_access_mask, const VkImageAspectFlags aspect_flags
+bool gfx::CreateGpuImageView(
+    const VkDevice logical_device, const VkFormat texture_format, const VkImageAspectFlags aspect_flags, GpuImage* texture
 ) {
-    VkImageMemoryBarrier2 barrier = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask = src_stage_mask,
-        .srcAccessMask = src_access_mask,
-        .dstStageMask = dst_stage_mask,
-        .dstAccessMask = dst_access_mask,
-        .oldLayout = old_layout,
-        .newLayout = new_layout,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = image,
-        .subresourceRange = {
-            .aspectMask = aspect_flags,
-            .baseMipLevel = 0,
-            .levelCount = 1,
-            .baseArrayLayer = 0,
-            .layerCount = 1,
-        }
-    };
-    VkDependencyInfo dependency_info = {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .dependencyFlags = {},
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrier,
-    };
-
-    vkCmdPipelineBarrier2(command_buffer, &dependency_info);
-}
-
-bool gfx::CreateTextureView(const VkDevice logical_device, const VkFormat texture_format, const VkImageAspectFlags aspect_flags, Texture* texture) {
     VkImageViewCreateInfo view_create_info {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = texture->handle,
@@ -133,18 +101,20 @@ bool gfx::CreateTextureView(const VkDevice logical_device, const VkFormat textur
     };
 
     if (vkCreateImageView(logical_device, &view_create_info, nullptr, &texture->view)) {
-        evoLog(PrintSeverity::Error, "Failed to create texture view");
+        print::Error("Failed to create texture view");
         return false;
     }
 
-    evoLog(PrintSeverity::Debug, "Created texture view");
+    print::Debug("Created texture view");
     return true;
 }
-void gfx::DestroyTextureView(const VkDevice logical_device, Texture* texture) {
+void gfx::DestroyGpuImageView(const VkDevice logical_device, GpuImage* texture) {
     vkDestroyImageView(logical_device, texture->view, nullptr);
 }
 
-bool gfx::CreateSampler(const VkDevice logical_device, const VkPhysicalDeviceProperties2* device_properties, VkSampler* sampler) {
+bool gfx::CreateSampler(
+    const VkDevice logical_device, const VkPhysicalDeviceProperties2* device_properties, VkSampler* sampler
+) {
     VkSamplerCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
         .magFilter = VK_FILTER_LINEAR,
@@ -165,14 +135,14 @@ bool gfx::CreateSampler(const VkDevice logical_device, const VkPhysicalDevicePro
     };
 
     if (vkCreateSampler(logical_device, &create_info, nullptr, sampler)) {
-        evoLog(PrintSeverity::Error, "Failed creating sampler");
+        print::Error("Failed creating sampler");
         return false;
     }
 
-    evoLog(PrintSeverity::Debug, "Created sampler");
+    print::Debug("Created sampler");
     return true;
 }
 void gfx::DestroySampler(const VkDevice logical_device, VkSampler* sampler) {
     vkDestroySampler(logical_device, *sampler, nullptr);
-    evoLog(PrintSeverity::Debug, "Destroyed sampler");
+    print::Debug("Destroyed sampler");
 }

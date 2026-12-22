@@ -1,15 +1,18 @@
-#include "pipeline.h"
+#include "renderer/gfx/pipeline.h"
 
-#include "core/file.h"
-#include "core/log.h"
-#include "types/vertex.h"
+#include "renderer/types/push_consts.h"
+#include "renderer/types/vertex.h"
+
+#include <evo/core/print.h>
+#include <evo/core/types.h>
+#include <evo/platform/file.h>
 
 // should probably be moved out of here
-[[nodiscard]] static VkShaderModule CreateShaderModule(const VkDevice logical_device, const std::vector<char> code) {
+[[nodiscard]] static VkShaderModule CreateShaderModule(const VkDevice logical_device, const usize size, const void* data) {
     VkShaderModuleCreateInfo create_info {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = code.size() * sizeof(char),
-        .pCode = reinterpret_cast<const uint32_t*>(code.data()),
+        .codeSize = size,
+        .pCode = reinterpret_cast<const uint32_t*>(data),
     };
 
     VkShaderModule shader_module = {};
@@ -19,46 +22,64 @@
 }
 
 bool gfx::CreatePipelineLayout(const VkDevice logical_device, Pipeline* pipeline) {
+    VkDescriptorSetLayout set_layouts[2] = {
+        pipeline->global_descriptor_set_layout,
+        pipeline->material_descriptor_set_layout,
+    };
+
+    VkPushConstantRange push_constants = {
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+        .offset = 0,
+        .size = sizeof(PushConsts),
+    };
+
     VkPipelineLayoutCreateInfo pipeline_layout_create_info {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = 1,
-        .pSetLayouts = &pipeline->descriptor_set_layout,
+        .setLayoutCount = 2,
+        .pSetLayouts = set_layouts,
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = &push_constants
     };
 
     if (vkCreatePipelineLayout(logical_device, &pipeline_layout_create_info, nullptr, &pipeline->layout)) {
-        evoLog(PrintSeverity::Fatal, "Failed creating pipeline layout");
+        print::Fatal("Failed creating pipeline layout");
         return false;
     }
 
-    evoLog(PrintSeverity::Info, "Created pipeline layout");
+    print::Info("Created pipeline layout");
     return true;
 }
 
 void gfx::DestroyPipelineLayout(const VkDevice logical_device, Pipeline* pipeline) {
     vkDestroyPipelineLayout(logical_device, pipeline->layout, nullptr);
     pipeline->layout = nullptr;
-    evoLog(PrintSeverity::Debug, "Destroyed pipeline layout");
+    print::Debug("Destroyed pipeline layout");
 }
 
-bool gfx::CreateGraphicsPipeline(const VkDevice logical_device, const VkFormat depth_format, const VkSurfaceFormatKHR swapchain_surface_format, Pipeline* pipeline) {
-    VkShaderModule shaderModule = CreateShaderModule(logical_device, evoReadFile("shaders/slang.spv"));
+bool gfx::CreateGraphicsPipeline(
+    const VkDevice logical_device, const VkFormat depth_format, const VkFormat surface_format, Pipeline* pipeline
+) {
+    platform::FileBuffer buffer;
+    platform::ReadBinaryFile("shaders/slang.spv", &buffer);
+
+    VkShaderModule shaderModule = CreateShaderModule(logical_device, buffer.size, buffer.data);
 
     VkPipelineShaderStageCreateInfo shader_stages[2] = {
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
             .stage = VK_SHADER_STAGE_VERTEX_BIT,
             .module = shaderModule,
-            .pName = "vertMain",
+            .pName = "vert",
         },
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
             .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
             .module = shaderModule,
-            .pName = "fragMain",
+            .pName = "frag",
         }
     };
 
-    VkPipelineVertexInputStateCreateInfo vertex_input_info {
+    VkPipelineVertexInputStateCreateInfo vertex_input_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = 1,
         .pVertexBindingDescriptions = &VertexDescription::binding_description,
@@ -66,40 +87,39 @@ bool gfx::CreateGraphicsPipeline(const VkDevice logical_device, const VkFormat d
         .pVertexAttributeDescriptions = VertexDescription::attribute_descriptions,
     };
 
-    VkPipelineInputAssemblyStateCreateInfo input_assembly {
+    VkPipelineInputAssemblyStateCreateInfo input_assembly = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
         .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
     };
 
-    VkPipelineViewportStateCreateInfo viewport_state {
+    VkPipelineViewportStateCreateInfo viewport_state = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
         .viewportCount = 1,
         .scissorCount = 1,
     };
 
-    VkPipelineRasterizationStateCreateInfo rasterizer_state {
+    VkPipelineRasterizationStateCreateInfo rasterizer_state = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-        .depthClampEnable = VK_FALSE,
-        .rasterizerDiscardEnable = VK_FALSE,
+        .depthClampEnable = false,
+        .rasterizerDiscardEnable = false,
         .polygonMode = VK_POLYGON_MODE_FILL,
-        .cullMode = VK_CULL_MODE_BACK_BIT,
-        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-        .depthBiasEnable = VK_FALSE,
+        .depthBiasEnable = false,
         .lineWidth = 1.0f
     };
 
-    VkPipelineMultisampleStateCreateInfo multisampling_state {
+    VkPipelineMultisampleStateCreateInfo multisampling_state = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
         .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-        .sampleShadingEnable = VK_FALSE,
+        .sampleShadingEnable = false,
     };
 
-    VkPipelineColorBlendAttachmentState color_blend_attachment {
+    VkPipelineColorBlendAttachmentState color_blend_attachment = {
         .blendEnable = VK_FALSE,
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+                          VK_COLOR_COMPONENT_A_BIT,
     };
 
-    VkPipelineDepthStencilStateCreateInfo depth_stencil {
+    VkPipelineDepthStencilStateCreateInfo depth_stencil = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .depthTestEnable = VK_TRUE,
         .depthWriteEnable = VK_TRUE,
@@ -108,7 +128,7 @@ bool gfx::CreateGraphicsPipeline(const VkDevice logical_device, const VkFormat d
         .stencilTestEnable = VK_FALSE,
     };
 
-    VkPipelineColorBlendStateCreateInfo color_blend_state {
+    VkPipelineColorBlendStateCreateInfo color_blend_state = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         .logicOpEnable = VK_FALSE,
         .logicOp = VK_LOGIC_OP_COPY,
@@ -116,23 +136,25 @@ bool gfx::CreateGraphicsPipeline(const VkDevice logical_device, const VkFormat d
         .pAttachments = &color_blend_attachment,
     };
 
-    VkDynamicState dynamic_states[2] = {
+    VkDynamicState dynamic_states[4] = {
         VK_DYNAMIC_STATE_VIEWPORT,
         VK_DYNAMIC_STATE_SCISSOR,
+        VK_DYNAMIC_STATE_CULL_MODE,
+        VK_DYNAMIC_STATE_FRONT_FACE,
     };
-    VkPipelineDynamicStateCreateInfo dynamic_state {
+    VkPipelineDynamicStateCreateInfo dynamic_state = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-        .dynamicStateCount = 2,
+        .dynamicStateCount = 4,
         .pDynamicStates = dynamic_states,
     };
 
-    VkPipelineRenderingCreateInfo rendering_create_info {
+    VkPipelineRenderingCreateInfo rendering_create_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
         .colorAttachmentCount = 1,
-        .pColorAttachmentFormats = &swapchain_surface_format.format,
+        .pColorAttachmentFormats = &surface_format,
         .depthAttachmentFormat = depth_format,
     };
-    VkGraphicsPipelineCreateInfo pipeline_create_info {
+    VkGraphicsPipelineCreateInfo pipeline_create_info = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
         .pNext = &rendering_create_info,
         .stageCount = 2,
@@ -150,16 +172,16 @@ bool gfx::CreateGraphicsPipeline(const VkDevice logical_device, const VkFormat d
     };
 
     if (vkCreateGraphicsPipelines(logical_device, nullptr, 1, &pipeline_create_info, nullptr, &pipeline->handle)) {
-        evoLog(PrintSeverity::Fatal, "Failed creating graphics pipeline");
+        print::Fatal("Failed creating graphics pipeline");
         return false;
     }
 
-    evoLog(PrintSeverity::Info, "Created graphics pipeline");
+    print::Info("Created graphics pipeline");
     return true;
 }
 
 void gfx::DestroyGraphicsPipeline(const VkDevice logical_device, Pipeline* pipeline) {
     vkDestroyPipeline(logical_device, pipeline->handle, nullptr);
     pipeline->handle = nullptr;
-    evoLog(PrintSeverity::Debug, "Detroyed graphics pipeline");
+    print::Debug("Detroyed graphics pipeline");
 }

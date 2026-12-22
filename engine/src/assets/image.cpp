@@ -12,7 +12,9 @@ bool assets::LoadImage(const char* path, Image* image) {
     }
 
     int x = 0, y = 0, comp = 0;
-    u8* data = stbi_load(path, &x, &y, &comp, 4); // forces 4 channels atm. TODO: add support for 1 & 2 channels (probably via "const u8 desired_channels = 4" parameter)
+    u8* data = stbi_load(path, &x, &y, &comp, 4);
+    // ↑↑ forces 4 channels atm.
+    // TODO: add support for 1 & 2 channels (probably via "const u8 desired_channels = 4" parameter)
 
     if (data == nullptr) {
         print::Error("Failed to load image at /{}", path);

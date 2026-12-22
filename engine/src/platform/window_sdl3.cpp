@@ -1,12 +1,9 @@
 #include "platform/window_sdl3_vulkan.h"
 
 #include <SDL3/SDL_init.h>
-#include <SDL3/SDL_mouse.h>
-#include <SDL3/SDL_scancode.h>
 #include <evo/core/print.h>
+#include <evo/engine_config.h>
 #include <evo/platform.h>
-#include <evo/renderer.h>
-#include <imgui_impl_sdl3.h>
 
 bool platform::Init(const WindowDesc* description) {
     SDL_SetAppMetadata(description->app_name, description->app_version, description->app_identifier);
@@ -20,93 +17,30 @@ bool platform::Init(const WindowDesc* description) {
     return true;
 }
 
-void platform::PollEvents(Window* window, renderer::Camera* camera) {
-    SDL_Event event;
-
-    while (SDL_PollEvent(&event)) {
-        // window events
-        if (event.type == SDL_EVENT_QUIT) {
-            window->should_close = true;
-        } else if (event.type == SDL_EVENT_WINDOW_RESIZED) {
-            window->was_resized = true;
-        }
-
-        // camera inputs
-        if (event.type == SDL_EVENT_KEY_DOWN) {
-            if (event.key.scancode == SDL_SCANCODE_TAB) {
-                camera->is_mouse_captured = !camera->is_mouse_captured;
-                SDL_SetWindowRelativeMouseMode(window->window, camera->is_mouse_captured);
-            } else if (event.key.scancode == SDL_SCANCODE_ESCAPE) {
-                window->should_close = true;
-            }
-        }
-        if (camera->is_mouse_captured && event.type == SDL_EVENT_MOUSE_MOTION) {
-            camera->yaw -= event.motion.xrel * camera->sensitivity;
-            // pitch clamp
-            camera->pitch -= event.motion.yrel * camera->sensitivity;
-            if (camera->pitch > 89.0f) camera->pitch = 89.0f;
-            if (camera->pitch < -89.0f) camera->pitch = -89.0f;
-        }
-        if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-            camera->camera_speed += 0.25 * event.wheel.y;
-            if (camera->camera_speed < camera->camera_speed_min) camera->camera_speed = camera->camera_speed_min;
-            if (camera->camera_speed > camera->camera_speed_max) camera->camera_speed = camera->camera_speed_max;
-        }
-
-        if (event.key.scancode == SDL_SCANCODE_A) {
-            if (event.type == SDL_EVENT_KEY_DOWN) camera->input_direction[0] = -1;
-            if (event.type == SDL_EVENT_KEY_UP) camera->input_direction[0] = 0;
-        } else if (event.key.scancode == SDL_SCANCODE_D) {
-            if (event.type == SDL_EVENT_KEY_DOWN) camera->input_direction[0] = 1;
-            if (event.type == SDL_EVENT_KEY_UP) camera->input_direction[0] = 0;
-        } else if (event.key.scancode == SDL_SCANCODE_W) {
-            if (event.type == SDL_EVENT_KEY_DOWN) camera->input_direction[1] = 1;
-            if (event.type == SDL_EVENT_KEY_UP) camera->input_direction[1] = 0;
-        } else if (event.key.scancode == SDL_SCANCODE_S) {
-            if (event.type == SDL_EVENT_KEY_DOWN) camera->input_direction[1] = -1;
-            if (event.type == SDL_EVENT_KEY_UP) camera->input_direction[1] = 0;
-        } else if (event.key.scancode == SDL_SCANCODE_Q) {
-            if (event.type == SDL_EVENT_KEY_DOWN) camera->input_direction[2] = -1;
-            if (event.type == SDL_EVENT_KEY_UP) camera->input_direction[2] = 0;
-        } else if (event.key.scancode == SDL_SCANCODE_E) {
-            if (event.type == SDL_EVENT_KEY_DOWN) camera->input_direction[2] = 1;
-            if (event.type == SDL_EVENT_KEY_UP) camera->input_direction[2] = 0;
-        }
-
-        ImGui_ImplSDL3_ProcessEvent(&event);
-    }
-}
-
 void platform::Quit() {
     SDL_Quit();
 }
 
 bool platform::CreateWindow(Window* window, const WindowDesc* description) {
-    window->window = SDL_CreateWindow(description->app_name, description->default_width, description->default_height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
+    window->window = SDL_CreateWindow(
+        description->app_name, config::DEFAULT_WIDTH, config::DEFAULT_HEIGHT, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN
+    );
 
     if (!window->window) {
         print::Error("Failed to create window: {}", SDL_GetError());
         return false;
     }
 
-    int w = 0, h = 0;
-    SDL_GetWindowSizeInPixels(window->window, &w, &h);
+    SDL_GetWindowSizeInPixels(window->window, &window->resolution.y, &window->resolution.y);
 
-    window->width = (u32)w;
-    window->height = (u32)h;
-
-    print::Debug("Created SDL window with dimensions {}x{}", window->width, window->height);
+    print::Debug("Created SDL window with dimensions {}x{}", window->resolution.y, window->resolution.y);
     return true;
 }
 
 void platform::ResizeWindow(Window* window) {
-    int w = 0, h = 0;
-    SDL_GetWindowSizeInPixels(window->window, &w, &h);
+    SDL_GetWindowSizeInPixels(window->window, &window->resolution.y, &window->resolution.y);
 
-    window->width = (u32)w;
-    window->height = (u32)h;
-
-    print::Debug("Resized Window. New dimensions: {}x{}", window->width, window->height);
+    print::Debug("Resized Window. New dimensions: {}x{}", window->resolution.y, window->resolution.y);
 }
 
 void platform::DestroyWindow(Window* window) {

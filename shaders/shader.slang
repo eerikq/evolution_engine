@@ -10,7 +10,6 @@ struct VSOutput {
 };
 
 struct UniformBuffer {
-    float4x4 model;
     float4x4 view;
     float4x4 proj;
 
@@ -22,23 +21,29 @@ struct UniformBuffer {
     float shininess;
 };
 
-ConstantBuffer<UniformBuffer> ubo;
-Sampler2D texture;
+struct PushConstants {
+    float4x4 model;
+}
+
+// (binding, set) for some weird reason
+[[vk::binding(0, 0)]] ConstantBuffer<UniformBuffer> ubo;
+[[vk::binding(0, 1)]] Sampler2D texture;
+[[vk::push_constant]] uniform PushConstants push;
 
 [shader("vertex")]
-VSOutput vertMain(VSInput input) {
+VSOutput vert(VSInput input) {
     VSOutput output;
 
-    float4x4 mvp = mul(ubo.proj, mul(ubo.view, ubo.model));
+    float4x4 mvp = mul(ubo.proj, mul(ubo.view, push.model));
     output.pos = mul(mvp, float4(input.inPosition, 1.0));
-    output.normal = mul((float3x3)ubo.model, input.inNormal);
+    output.normal = mul((float3x3)push.model, input.inNormal);
     output.texCoord = input.inTexCoord;
 
     return output;
 }
 
 [shader("fragment")]
-float4 fragMain(VSOutput vertIn) : SV_TARGET {
+float4 frag(VSOutput vertIn) : SV_TARGET {
     float4 texture_color = texture.Sample(vertIn.texCoord);
 
     // N, L, V & H

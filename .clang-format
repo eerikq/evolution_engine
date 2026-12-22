@@ -21,7 +21,7 @@ Standard: c++20
 BasedOnStyle: LLVM
 
 # Layout
-ColumnLimit: 192
+ColumnLimit: 128
 IndentWidth: 4
 PenaltyBreakAssignment: 2048
 UseTab: Never

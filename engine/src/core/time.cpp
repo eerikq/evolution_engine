@@ -1,7 +1,7 @@
 #include <evo/core/time.h>
 #include <time.h>
 
-static u64 GetCurrentTick() {
+inline static u64 GetCurrentTick() {
     struct timespec time_spec;
     timespec_get(&time_spec, TIME_UTC);
     return (u64)(time_spec.tv_sec * 1000000000.0 + time_spec.tv_nsec);

@@ -1,14 +1,15 @@
 #pragma once
-#include "evo/core/math.h"
-#include "evo/core/types.h"
+#include <evo/core/math.h>
+#include <evo/core/types.h>
 
 namespace assets {
-    struct Model {
+    struct Mesh {
         vec3* positions = nullptr;
         vec3* normals = nullptr;
         vec2* uvs = nullptr;
         u32* indices = nullptr;
-        usize size = 0;
+        usize attributes_size = 0;
+        usize indices_size = 0;
         u32 vertex_count = 0;
         u32 index_count = 0;
         // comes later with gltf:
@@ -18,7 +19,6 @@ namespace assets {
         // u32*  bone_indices
     };
 
-    // doesn't need a definition of a vertex struct anymore
-    void LoadObj(const char* path, Model* model);
-    void FreeModel(Model* model);
+    void LoadObj(const char* path, Mesh* mesh);
+    void FreeMesh(Mesh* mesh);
 } // namespace assets

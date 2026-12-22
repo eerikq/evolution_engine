@@ -1,11 +1,11 @@
-#include <evo/assets/model.h>
+#include <evo/assets/mesh.h>
 #include <evo/core/math.h>
 #include <evo/core/print.h>
 #include <tiny_obj_loader.h>
 #include <vector>
 
-void assets::LoadObj(const char* path, Model* model) {
-    if (path == nullptr || model == nullptr) {
+void assets::LoadObj(const char* path, Mesh* mesh) {
+    if (path == nullptr || mesh == nullptr) {
         print::Error("Invalid LoadObj() input");
         return;
     }
@@ -16,7 +16,7 @@ void assets::LoadObj(const char* path, Model* model) {
     std::string warnings, errors;
 
     if (!tinyobj::LoadObj(&attributes, &shapes, &materials, &warnings, &errors, path)) {
-        print::Error("Failed to import .obj model. {}", errors);
+        print::Error("Failed to import .obj mesh. {}", errors);
         return;
     }
 
@@ -25,34 +25,34 @@ void assets::LoadObj(const char* path, Model* model) {
         total_indices += shapes[i].mesh.indices.size();
     }
 
-    model->positions = new vec3[total_indices];
-    model->normals = new vec3[total_indices];
-    model->uvs = new vec2[total_indices];
-    model->indices = new u32[total_indices];
+    mesh->positions = new vec3[total_indices];
+    mesh->normals = new vec3[total_indices];
+    mesh->uvs = new vec2[total_indices];
+    mesh->indices = new u32[total_indices];
 
-    model->size += sizeof(model->positions[0]) * total_indices;
-    model->size += sizeof(model->normals[0]) * total_indices;
-    model->size += sizeof(model->uvs[0]) * total_indices;
-    model->size += sizeof(model->indices[0]) * total_indices;
+    mesh->attributes_size += sizeof(mesh->positions[0]) * total_indices;
+    mesh->attributes_size += sizeof(mesh->normals[0]) * total_indices;
+    mesh->attributes_size += sizeof(mesh->uvs[0]) * total_indices;
+    mesh->indices_size = sizeof(mesh->indices[0]) * total_indices;
 
     for (usize i = 0; i < shapes.size(); i++) {
         tinyobj::shape_t* shape = &shapes[i];
-        tinyobj::mesh_t* mesh = &shape->mesh;
+        tinyobj::mesh_t* current_mesh = &shape->mesh;
 
-        for (int j = 0; j < mesh->indices.size(); j++) {
+        for (int j = 0; j < current_mesh->indices.size(); j++) {
             vec3 position = {
-                attributes.vertices[mesh->indices[j].vertex_index * 3],
-                attributes.vertices[mesh->indices[j].vertex_index * 3 + 1],
-                attributes.vertices[mesh->indices[j].vertex_index * 3 + 2],
+                attributes.vertices[current_mesh->indices[j].vertex_index * 3],
+                attributes.vertices[current_mesh->indices[j].vertex_index * 3 + 1],
+                attributes.vertices[current_mesh->indices[j].vertex_index * 3 + 2],
             };
             vec3 normal = {
-                attributes.normals[mesh->indices[j].normal_index * 3],
-                attributes.normals[mesh->indices[j].normal_index * 3 + 1],
-                attributes.normals[mesh->indices[j].normal_index * 3 + 2],
+                attributes.normals[current_mesh->indices[j].normal_index * 3],
+                attributes.normals[current_mesh->indices[j].normal_index * 3 + 1],
+                attributes.normals[current_mesh->indices[j].normal_index * 3 + 2],
             };
             vec2 tex_coord = {
-                attributes.texcoords[mesh->indices[j].texcoord_index * 2],
-                1.0f - attributes.texcoords[mesh->indices[j].texcoord_index * 2 + 1],
+                attributes.texcoords[current_mesh->indices[j].texcoord_index * 2],
+                1.0f - attributes.texcoords[current_mesh->indices[j].texcoord_index * 2 + 1],
             };
 
             /* deduplicaiton check ↓
@@ -64,28 +64,28 @@ void assets::LoadObj(const char* path, Model* model) {
                 index_buffer->push_back(unique_vertices[vertex]);
             */
 
-            model->positions[model->vertex_count] = position;
-            model->normals[model->vertex_count] = normal;
-            model->uvs[model->vertex_count] = tex_coord;
-            model->indices[model->index_count] = model->vertex_count;
+            mesh->positions[mesh->vertex_count] = position;
+            mesh->normals[mesh->vertex_count] = normal;
+            mesh->uvs[mesh->vertex_count] = tex_coord;
+            mesh->indices[mesh->index_count] = mesh->vertex_count;
 
-            model->vertex_count++;
-            model->index_count++;
+            mesh->vertex_count++;
+            mesh->index_count++;
         }
     }
 }
-void assets::FreeModel(Model* model) {
-    if (model == nullptr) return;
+void assets::FreeMesh(Mesh* mesh) {
+    if (mesh == nullptr) return;
 
-    delete[] model->positions;
-    delete[] model->normals;
-    delete[] model->uvs;
-    delete[] model->indices;
+    delete[] mesh->positions;
+    delete[] mesh->normals;
+    delete[] mesh->uvs;
+    delete[] mesh->indices;
 
-    model->positions = nullptr;
-    model->normals = nullptr;
-    model->uvs = nullptr;
-    model->indices = nullptr;
-    model->vertex_count = 0;
-    model->index_count = 0;
+    mesh->positions = nullptr;
+    mesh->normals = nullptr;
+    mesh->uvs = nullptr;
+    mesh->indices = nullptr;
+    mesh->vertex_count = 0;
+    mesh->index_count = 0;
 }

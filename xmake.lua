@@ -104,8 +104,8 @@ task("compile_shaders")
             "-target", "spirv",
             "-profile", "spirv_1_4",
             "-emit-spirv-directly", "-fvk-use-entrypoint-name",
-            "-entry", "vertMain",
-            "-entry", "fragMain",
+            "-entry", "vert",
+            "-entry", "frag",
             "-o", output_file,
         })
 

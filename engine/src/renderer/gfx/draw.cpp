@@ -1,129 +1,139 @@
-#include "draw.h"
+#include "renderer/gfx/draw.h"
 
-#include "core/log.h"
-#include "evo/platform.h"
-#include "evo/renderer.h"
-#include "renderer_internal.h"
+#include "renderer/gfx/command.h"
+#include "renderer/gfx/pipeline.h"
+#include "renderer/gfx/swapchain.h"
+#include "renderer/renderer_internal.h"
+#include "renderer/types/push_consts.h"
+#include "renderer/types/ubo.h"
 
-static void UpdateUniformBuffer(renderer::Renderer* renderer, renderer::Camera* camera) {
-    float aspect_ratio = (float)renderer->swapchain.extent.width / (float)renderer->swapchain.extent.height;
-    float orthographic_size = camera->orthographic_size;
-    float move_velocity = camera->camera_speed * renderer->delta_time;
+#include <cstring>
+#include <evo/core/math.h>
+#include <evo/core/print.h>
+#include <evo/core/types.h>
+#include <evo/platform.h>
+#include <evo/renderer.h>
+#include <math.h>
 
-    glm::vec3 camera_forward = {
-        cos(glm::radians(camera->yaw)) * cos(glm::radians(camera->pitch)),
-        sin(glm::radians(camera->yaw)) * cos(glm::radians(camera->pitch)),
-        sin(glm::radians(camera->pitch)),
+static void UpdateUBO(gfx::Frame* frame, renderer::Renderer* renderer) {
+    vec3 sun_direction = {
+        .x = (f32)(cos(math::ToRadians(renderer->sun_direction.x)) * cos(math::ToRadians(renderer->sun_direction.y))),
+        .y = (f32)(sin(math::ToRadians(renderer->sun_direction.x)) * cos(math::ToRadians(renderer->sun_direction.y))),
+        .z = (f32)(sin(math::ToRadians(renderer->sun_direction.y))),
     };
-    camera_forward = glm::normalize(camera_forward);
 
-    glm::vec3 camera_up = {camera->up[0], camera->up[1], camera->up[2]};
-    glm::vec3 camera_right = {glm::normalize(glm::cross(camera_forward, camera_up))};
-    glm::vec3 camera_pos = {camera->pos[0], camera->pos[1], camera->pos[2]};
+    for (usize i = 0; i < renderer->render_camera_count; ++i) {
+        UniformBufferObject ubo = {
+            .view = renderer->render_cameras[i].view_matrix,
+            .proj = renderer->render_cameras[i].proj_matrix,
+            .sun_direction = math::Normalize(sun_direction),
+            .shininess = 0.01,
+        };
 
-    if (camera->input_direction[0] != 0) camera_pos += camera->input_direction[0] * move_velocity * camera_right;
-    if (camera->input_direction[1] != 0) camera_pos += camera->input_direction[1] * move_velocity * camera_forward;
-    if (camera->input_direction[2] != 0) camera_pos += camera->input_direction[2] * move_velocity * camera_up;
-
-    camera->pos[0] = camera_pos.x;
-    camera->pos[1] = camera_pos.y;
-    camera->pos[2] = camera_pos.z;
-
-    renderer->ubo.camera_position = camera_pos;
-
-    // movel view projection matrices
-
-    renderer->ubo.model = glm::mat4(1.0f);
-    // ↓ patrick edge case ↓
-    renderer->ubo.model *= glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(camera->right[0], camera->right[1], camera->right[2]));
-
-    renderer->ubo.view = glm::lookAt(camera_pos, camera_pos + camera_forward, camera_up);
-    if (camera->is_orthographic) {
-        renderer->ubo.proj = glm::ortho(-orthographic_size * aspect_ratio, orthographic_size * aspect_ratio, -orthographic_size, orthographic_size, camera->near_plane, camera->far_plane);
-    } else {
-        renderer->ubo.proj = glm::perspective(glm::radians(camera->fov), aspect_ratio, camera->near_plane, camera->far_plane);
+        memcpy(frame->uniform_buffer[i].mapped_data, &ubo, sizeof(UniformBufferObject));
     }
-    renderer->ubo.proj[1][1] *= -1;
-
-    // directional light
-    renderer->ubo.sun_direction.x = cos(glm::radians(renderer->sun_direction[0])) * cos(glm::radians(renderer->sun_direction[1]));
-    renderer->ubo.sun_direction.y = sin(glm::radians(renderer->sun_direction[0])) * cos(glm::radians(renderer->sun_direction[1]));
-    renderer->ubo.sun_direction.z = sin(glm::radians(renderer->sun_direction[1]));
-    renderer->ubo.sun_direction = glm::normalize(renderer->ubo.sun_direction);
 }
 
-bool gfx::BeginFrame(platform::Window* window, renderer::Renderer* renderer, renderer::Camera* camera, Frame* frame) {
+bool gfx::BeginFrame(renderer::Renderer* renderer, Frame* frame) {
     // check that the GPU isn't doing anything as to not interrupt it
     if (vkWaitForFences(renderer->device.logical, 1, &frame->in_flight_fence, true, UINT64_MAX)) {
-        evoLog(PrintSeverity::Error, "Failed waiting for fence");
+        print::Error("Failed waiting for fence");
         return false;
     }
+
+    UpdateUBO(frame, renderer);
 
     // acquire the next swapchain image that can be drawn to
     VkAcquireNextImageInfoKHR image_acquisition_info = {
         .sType = VK_STRUCTURE_TYPE_ACQUIRE_NEXT_IMAGE_INFO_KHR,
         .swapchain = renderer->swapchain.handle,
-        .timeout = UINT32_MAX,
+        .timeout = UINT64_MAX,
         .semaphore = frame->present_complete_semaphore,
         .fence = nullptr,
         .deviceMask = 1,
     };
-    VkResult image_acquisition_result = vkAcquireNextImage2KHR(renderer->device.logical, &image_acquisition_info, &renderer->current_image_index);
-    if (image_acquisition_result == VK_ERROR_OUT_OF_DATE_KHR || window->was_resized) {
-        renderer::Resize(window, renderer);
+    VkResult image_acquisition_result = vkAcquireNextImage2KHR(
+        renderer->device.logical, &image_acquisition_info, &renderer->current_image_index
+    );
+
+    if (image_acquisition_result == VK_ERROR_OUT_OF_DATE_KHR || renderer->was_output_resized) {
+        gfx::RecreateSwapchain(
+            renderer->device.logical, renderer->surface, renderer->prending_content_resolution, &renderer->swapchain
+        );
+
         return false;
     }
 
-    // reset fence so it can be signaled to again
     vkResetFences(renderer->device.logical, 1, &frame->in_flight_fence);
-
-    UpdateUniformBuffer(renderer, camera);
-    // copy uniform buffer object data into the mapped data area in memory
-    memcpy(frame->uniform_buffer.mapped_data, &renderer->ubo, sizeof(UniformBufferObject));
-
-    // reset command pool (which wipes all commands its command buffer previously stored) and being command buffer to prepare for a new frame
     vkResetCommandPool(renderer->device.logical, frame->command_pool, 0);
 
-    VkCommandBufferBeginInfo command_buffer_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkCommandBufferBeginInfo command_buffer_info = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+    };
     vkBeginCommandBuffer(frame->command_buffer, &command_buffer_info);
 
-    // ----------------------------------------------------------------------------------------------------------------------
-    // parameter       | color                  | depth                   | my understanding
-    // ----------------------------------------------------------------------------------------------------------------------
-    // old layout      | undefined              | undefined               | doesn't matter, start from scratch
-    // new layout      | color attachment       | depth attachment        | self-explanatory
-    // src stage mask  | color output           | none                    | "who am i waiting on?", which is "wait_destionation_stage_mask" below saying "im done, you can use color output"
-    // dst stage mask  | color output           | early & late frag tests | "who needs to wait for me?" or "which other stages need to wait for me to finish writing color and depth testing?"
-    // src access mask | 0                      | 0                       | no prior write caches need flushing
-    // dst access mask | color attachment write | depth attachment write  | invalidate/prepare the attachment write caches so clears and fragment outputs can write cleanly
-    // ----------------------------------------------------------------------------------------------------------------------
+    // transition swapchain image to be writable
+    gfx::ImageTransitionDesc transition_swapchain_to_color = {
+        .old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .new_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .src_stage_mask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dst_stage_mask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .src_access_mask = 0,
+        .dst_access_mask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        .aspect_flags = VK_IMAGE_ASPECT_COLOR_BIT,
+    };
     gfx::CmdTransitionImageLayout(
-        frame->command_buffer, renderer->swapchain.images[renderer->current_image_index], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_ASPECT_COLOR_BIT
+        frame->command_buffer, renderer->swapchain.images[renderer->current_image_index], &transition_swapchain_to_color
     );
-    gfx::CmdTransitionImageLayout(
-        frame->command_buffer, renderer->depth_texture.handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE,
-        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, 0, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_ASPECT_DEPTH_BIT
-    );
+
+    // transition render target image to be writable
+    gfx::ImageTransitionDesc transition_rt_to_color = {
+        .old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .new_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .src_stage_mask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        .dst_stage_mask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .src_access_mask = 0,
+        .dst_access_mask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        .aspect_flags = VK_IMAGE_ASPECT_COLOR_BIT,
+    };
+    gfx::CmdTransitionImageLayout(frame->command_buffer, frame->render_target.image.handle, &transition_rt_to_color);
+
+    // transition depth to be writable
+    gfx::ImageTransitionDesc transition_to_depth = {
+        .old_layout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .new_layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        .src_stage_mask = VK_PIPELINE_STAGE_2_NONE,
+        .dst_stage_mask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        .src_access_mask = 0,
+        .dst_access_mask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        .aspect_flags = VK_IMAGE_ASPECT_DEPTH_BIT,
+    };
+    gfx::CmdTransitionImageLayout(frame->command_buffer, renderer->depth_image.handle, &transition_to_depth);
 
     return true;
 };
 
 void gfx::BeginRendering(renderer::Renderer* renderer, Frame* frame) {
-    VkClearValue color_clear_value = {renderer->clear_color[0], renderer->clear_color[1], renderer->clear_color[2], 1.0};
+    VkClearValue color_clear_value = {
+        renderer->render_cameras[renderer->current_camera_index].clear_color.x,
+        renderer->render_cameras[renderer->current_camera_index].clear_color.y,
+        renderer->render_cameras[renderer->current_camera_index].clear_color.z, 1.0f
+    };
+
     VkClearValue depth_clear_value = {1.0f, 0};
 
     VkRenderingAttachmentInfo color_attachment_info = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-        .imageView = renderer->swapchain.image_views[renderer->current_image_index],
+        .imageView = renderer->is_imgui ? renderer->swapchain.image_views[renderer->current_image_index]
+                                        : frame->render_target.image.view,
         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-        .clearValue = color_clear_value
+        .clearValue = renderer->is_imgui ? VkClearValue {0.0f, 0.0f, 0.0f, 1.0f} : color_clear_value
     };
     VkRenderingAttachmentInfo depth_attachment_info = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-        .imageView = renderer->depth_texture.view,
+        .imageView = renderer->depth_image.view,
         .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
         .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
@@ -134,41 +144,126 @@ void gfx::BeginRendering(renderer::Renderer* renderer, Frame* frame) {
         .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
         .renderArea =
             {
-                .offset = {0, 0},
-                .extent = renderer->swapchain.extent,
+                .offset =
+                    {
+                        (i32)(renderer->render_cameras[renderer->current_camera_index].viewport_rect.offset.x *
+                              renderer->swapchain.extent.width),
+                        (i32)(renderer->render_cameras[renderer->current_camera_index].viewport_rect.offset.y *
+                              renderer->swapchain.extent.height),
+                    },
+                .extent =
+                    {
+                        (u32)(renderer->render_cameras[renderer->current_camera_index].viewport_rect.extent.x *
+                              renderer->swapchain.extent.width),
+                        (u32)(renderer->render_cameras[renderer->current_camera_index].viewport_rect.extent.y *
+                              renderer->swapchain.extent.height),
+                    },
             },
         .layerCount = 1,
         .colorAttachmentCount = 1,
         .pColorAttachments = &color_attachment_info,
         .pDepthAttachment = &depth_attachment_info,
     };
+    if (renderer->is_imgui) {
+        rendering_info.renderArea.offset = {0, 0};
+        rendering_info.renderArea.extent = renderer->swapchain.extent;
+    }
 
     vkCmdBeginRendering(frame->command_buffer, &rendering_info);
 };
 
 void gfx::DrawScene(renderer::Renderer* renderer, Frame* frame) {
+    renderer::RenderCamera* current_camera = &renderer->render_cameras[renderer->current_camera_index];
+
     vkCmdBindPipeline(frame->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, renderer->pipeline.handle);
 
-    VkViewport viewport = VkViewport(0.0f, 0.0f, static_cast<float>(renderer->swapchain.extent.width), static_cast<float>(renderer->swapchain.extent.height), 0.0f, 1.0f);
-    VkRect2D offset = VkRect2D(VkOffset2D(0, 0), renderer->swapchain.extent);
+    VkViewport viewport = {
+        .x = 0,
+        .y = 0,
+        .width = (f32)renderer->swapchain.extent.width,
+        .height = (f32)renderer->swapchain.extent.height,
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f,
+    };
+    VkRect2D offset = {{0, 0}, {renderer->swapchain.extent}};
+
     vkCmdSetViewport(frame->command_buffer, 0, 1, &viewport);
     vkCmdSetScissor(frame->command_buffer, 0, 1, &offset);
+    vkCmdSetCullMode(frame->command_buffer, VK_CULL_MODE_BACK_BIT);
+    vkCmdSetFrontFace(frame->command_buffer, VK_FRONT_FACE_COUNTER_CLOCKWISE);
 
-    VkDeviceSize device_size = 0;
-    vkCmdBindVertexBuffers(frame->command_buffer, 0, 1, &renderer->vertex_buffer.handle, &device_size);
-    vkCmdBindIndexBuffer(frame->command_buffer, renderer->index_buffer.handle, 0, VK_INDEX_TYPE_UINT16);
+    vkCmdBindDescriptorSets(
+        frame->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, renderer->pipeline.layout, 0, 1,
+        &frame->descriptor[renderer->current_camera_index], 0, nullptr
+    );
 
-    vkCmdBindDescriptorSets(frame->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, renderer->pipeline.layout, 0, 1, &frame->descriptor_set, 0, nullptr);
+    for (usize i = 0; i < renderer->render_object_count; ++i) {
+        renderer::RenderObject* render_object = &renderer->render_objects[i];
+        VkDeviceSize device_size = 0;
 
-    vkCmdDrawIndexed(frame->command_buffer, renderer->index_array.size(), 1, 0, 0, 0);
+        VkPushConstantsInfo push_constants_info = {
+            .sType = VK_STRUCTURE_TYPE_PUSH_CONSTANTS_INFO,
+            .layout = renderer->pipeline.layout,
+            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+            .offset = 0,
+            .size = sizeof(PushConsts),
+            .pValues = &render_object->model_matrix,
+        };
+        vkCmdPushConstants2(frame->command_buffer, &push_constants_info);
+
+        // mesh
+        vkCmdBindVertexBuffers(
+            frame->command_buffer, 0, 1, &renderer->resources.mesh_vertex_buffer[render_object->mesh.id].handle, &device_size
+        );
+        vkCmdBindIndexBuffer(
+            frame->command_buffer, renderer->resources.mesh_index_buffer[render_object->mesh.id].handle, 0, VK_INDEX_TYPE_UINT32
+        );
+
+        // material
+        vkCmdBindDescriptorSets(
+            frame->command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, renderer->pipeline.layout, 1, 1,
+            &renderer->resources.material_descriptor_sets[render_object->material.id], 0, nullptr
+        );
+
+        vkCmdDrawIndexed(
+            frame->command_buffer, renderer->resources.mesh_index_buffer[render_object->mesh.id].size / sizeof(u32), 1, 0, 0, 0
+        );
+    }
 };
 
-void gfx::EndFrame(renderer::Renderer* renderer, Frame* frame) {
+void gfx::StopRendering(renderer::Renderer* renderer, Frame* frame) {
     vkCmdEndRendering(frame->command_buffer);
+}
 
+void gfx::EndFrame(renderer::Renderer* renderer, Frame* frame) {
+    // clear render objects
+    memset(renderer->render_objects, 0, sizeof(renderer->render_objects[0]) * renderer->render_object_count);
+    renderer->render_object_count = 0;
+
+    // transition render target to be read from in imgui
+    gfx::ImageTransitionDesc transition_rt_to_readonly = {
+        .old_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .new_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        .src_stage_mask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dst_stage_mask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        .src_access_mask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        .dst_access_mask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+        .aspect_flags = VK_IMAGE_ASPECT_COLOR_BIT,
+    };
+    gfx::CmdTransitionImageLayout(frame->command_buffer, frame->render_target.image.handle, &transition_rt_to_readonly);
+
+    // transition swapchain image to present
+    gfx::ImageTransitionDesc transition_to_present = {
+        .old_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .new_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        .src_stage_mask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dst_stage_mask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+        .src_access_mask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+        .dst_access_mask = 0,
+        .aspect_flags = VK_IMAGE_ASPECT_COLOR_BIT,
+    };
     gfx::CmdTransitionImageLayout(
-        frame->command_buffer, renderer->swapchain.images[renderer->current_image_index], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, 0, VK_IMAGE_ASPECT_COLOR_BIT
+        frame->command_buffer, renderer->swapchain.images[renderer->current_image_index], &transition_to_present
     );
 
     vkEndCommandBuffer(frame->command_buffer);
@@ -177,14 +272,17 @@ void gfx::EndFrame(renderer::Renderer* renderer, Frame* frame) {
     VkSubmitInfo submit_info = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .waitSemaphoreCount = 1,
-        .pWaitSemaphores = &frame->present_complete_semaphore, // wait for the previous frame to complete presenting before this frame gets presented
+        .pWaitSemaphores = &frame->present_complete_semaphore, // wait for the previous frame to complete presenting this frame
         .pWaitDstStageMask = &wait_destionation_stage_mask,
         .commandBufferCount = 1,
         .pCommandBuffers = &frame->command_buffer, // submit the right command buffer for this frame
         .signalSemaphoreCount = 1,
-        .pSignalSemaphores = &renderer->swapchain.render_finished_semaphores[renderer->current_image_index] // signal that rendering for this frame is complete
+        .pSignalSemaphores = &renderer->swapchain.render_finished_semaphores[renderer->current_image_index]
+        // signal that this frame is done rendering ↑↑↑
     };
-    vkQueueSubmit(renderer->device.graphics_queue, 1, &submit_info, frame->in_flight_fence); // the fence becomes signaled once the queue is submitted
+    vkQueueSubmit(
+        renderer->device.graphics_queue, 1, &submit_info, frame->in_flight_fence
+    ); // the fence becomes signaled once the queue is submitted
 
     VkPresentInfoKHR present_info = {
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
@@ -197,9 +295,9 @@ void gfx::EndFrame(renderer::Renderer* renderer, Frame* frame) {
     VkResult queue_present_result = vkQueuePresentKHR(renderer->device.graphics_queue, &present_info);
     switch (queue_present_result) {
         case VK_SUCCESS: break;
-        case VK_SUBOPTIMAL_KHR: evoLog(PrintSeverity::Warn, "vkQueuePresentKHR returned VK_SUBOPTIMAL_KHR!"); break;
+        case VK_SUBOPTIMAL_KHR: print::Warn("vkQueuePresentKHR returned VK_SUBOPTIMAL_KHR!"); break;
         default: break; // an unexpected result is returned!
     }
 
-    renderer->current_frame = (renderer->current_frame + 1) % config::FRAMES_IN_FLIGHT;
+    renderer->current_frame_index = (renderer->current_frame_index + 1) % config::FRAMES_IN_FLIGHT;
 };

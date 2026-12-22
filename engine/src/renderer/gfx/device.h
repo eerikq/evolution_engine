@@ -1,49 +1,52 @@
 #pragma once
-
+#include <evo/core/types.h>
 #include <volk.h>
-VK_DEFINE_HANDLE(VmaAllocator)
 
 namespace gfx {
     struct DeviceDesc {
-        const uint32_t device_extensions_count = 0;
+        u32 device_extensions_count = 0;
         const char* device_extensions = "";
 
-        const uint32_t desired_depth_formats_count = 3;
-        const VkFormat desired_depth_formats[3] = {
+        u32 desired_depth_formats_count = 3;
+        VkFormat desired_depth_formats[3] = {
             VK_FORMAT_D32_SFLOAT,
             VK_FORMAT_D32_SFLOAT_S8_UINT,
             VK_FORMAT_D24_UNORM_S8_UINT,
         };
-        const VkImageTiling desired_depth_tiling = VK_IMAGE_TILING_OPTIMAL;
-        const VkFormatFeatureFlags desired_depth_features = 0;
+        VkImageTiling desired_depth_tiling = VK_IMAGE_TILING_OPTIMAL;
+        VkFormatFeatureFlags desired_depth_features = 0;
     };
 
     struct Device {
         VkPhysicalDevice physical = nullptr;
         VkDevice logical = nullptr;
         VkQueue graphics_queue = nullptr;
-        uint32_t queue_family_index = 0;
+        u32 queue_family_index = 0;
 
-        VkFormat depth_foramt = VK_FORMAT_UNDEFINED;
+        VkFormat depth_format = VK_FORMAT_UNDEFINED;
 
-        VkPhysicalDeviceExtendedDynamicStateFeaturesEXT features_dynamic {
+        VkPhysicalDeviceExtendedDynamicStateFeaturesEXT features_dynamic = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT,
         };
-        VkPhysicalDeviceVulkan13Features features_vulkan_13 {
+        VkPhysicalDeviceVulkan13Features features_vulkan_13 = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
             .pNext = &features_dynamic,
         };
-        VkPhysicalDeviceVulkan11Features features_vulkan_11 {
+        VkPhysicalDeviceVulkan11Features features_vulkan_11 = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
             .pNext = &features_vulkan_13,
         };
-        VkPhysicalDeviceFeatures2 device_features {
+        VkPhysicalDeviceFeatures2 device_features = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
             .pNext = &features_vulkan_11,
         };
 
-        VkPhysicalDeviceProperties2 device_properties {
+        VkPhysicalDeviceMaintenance6Properties properties_maintenance_6 = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_PROPERTIES,
+        };
+        VkPhysicalDeviceProperties2 device_properties = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+            .pNext = &properties_maintenance_6,
         };
     };
 
@@ -51,8 +54,5 @@ namespace gfx {
     bool CreateLogicalDevice(Device* device, const DeviceDesc* desc, const VkSurfaceKHR surface);
     void DestroyLogicalDevice(Device* device);
 
-    void GetLogicalQueue(Device* device, const uint32_t* queue_index);
-
-    // void GetPhysicalProperties(const VkPhysicalDevice physical_device, VkPhysicalDeviceProperties2* properties);
-    // void GetPhysicalFeatures(const VkPhysicalDevice physical_device, VkPhysicalDeviceFeatures2* properties);
+    void GetLogicalQueue(Device* device, const u32* queue_index);
 } // namespace gfx

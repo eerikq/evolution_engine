@@ -1,10 +1,18 @@
 #pragma once
+#include <evo/core/math.h>
+#include <evo/core/time.h>
+#include <evo/core/types.h>
 
 namespace platform {
     struct Window;
 } // namespace platform
 
+namespace ecs {
+    struct Registry;
+} // namespace ecs
+
 namespace renderer {
+    // these can probably be removed. there isnt really a reason to keep these editable by the place that creates the renderer
     struct RendererDesc {
         const char* required_validation_layers[1] = {};
         const char* required_device_extensions[1] = {};
@@ -12,42 +20,57 @@ namespace renderer {
 
     struct Renderer;
 
-    struct Camera {
-        const float up[3] = {0, 0, 1};
-        const float right[3] = {1, 0, 0};
-        const float forward[3] = {0, 1, 0};
-
-        const float near_plane = 0.01, far_plane = 100.0;
-        const float camera_speed_min = 0.25, camera_speed_max = 32.0;
-        const float sensitivity_min = 0.01, sensitivity_max = 1;
-
-        float pos[3] = {1.0, 1.0, 1.0};
-        float yaw = -135.0, pitch = -22.5;
-        float fov = 90.0;
-        float orthographic_size = 2.0;
-        bool is_orthographic = false;
-
-        bool is_mouse_captured = false;
-        int input_direction[3] = {0, 0, 0};
-        float camera_speed = 4.0;
-        float sensitivity = 0.125;
-    };
-
+    // runtime
     bool Create(const platform::Window* window, const RendererDesc* desc, Renderer** renderer_handle);
     void Destroy(platform::Window* window, Renderer** renderer_handle);
 
+    void DrawFrame(Renderer* renderer);
+    bool ResizeOutput(const ivec2 new_resolution, Renderer* renderer);
+    bool ResizeContent(const ivec2 new_resolution, Renderer* renderer);
+
+    ivec2 GetOutputResolution(const Renderer* renderer);
+    ivec2 GetContentResolution(const Renderer* renderer);
+    ivec2 GetInternalResolution(const Renderer* renderer);
+
+    // assets
+    struct MeshHandle {
+        u32 id = u32_max;
+    };
+    struct ImageHandle {
+        u32 id = u32_max;
+    };
+
+    bool LoadMeshAsset(const char* path, Renderer* renderer, MeshHandle* handle);
+    bool LoadImageAsset(const char* path, Renderer* renderer, ImageHandle* handle);
+    void ProcessAssetTransferQueue(Renderer* renderer);
+
+    // scene
+    struct RenderObject {
+        MeshHandle mesh = {};
+        ImageHandle material = {};
+        vec4x4 model_matrix = {};
+    };
+
+    struct ViewportRect {
+        vec2 offset = {0.0f, 0.0f};
+        vec2 extent = {1.0f, 1.0f};
+    };
+    struct RenderCamera {
+        ViewportRect viewport_rect = {};
+        vec4x4 view_matrix = {};
+        vec4x4 proj_matrix = {};
+        vec3 clear_color = {};
+    };
+
+    void SubmitRenderObjects(const RenderObject* render_objects, const u32 render_object_count, Renderer* renderer);
+    void SubmitRenderCameras(const RenderCamera* render_cameras, const u32 render_camera_count, Renderer* renderer);
+
+    // definitely shouldnt be here
     namespace imgui {
         bool CreateContext(const platform::Window* window, const Renderer* renderer);
-        void DestroyContext(const Renderer* renderer);
+        void DestroyContext();
 
-        void PollInput(const platform::Window* window);
-        void Process(Renderer* renderer, Camera* camera);
+        void Process(const core::Time* time, ecs::Registry* registry, Renderer* renderer);
         void Render(Renderer* renderer);
     } // namespace imgui
-
-    bool CreateResources(Renderer* renderer);
-    void DestroyResources(Renderer* renderer);
-
-    void DrawFrame(platform::Window* window, Renderer* renderer, Camera* camera);
-    bool Resize(platform::Window* window, Renderer* renderer);
 }; // namespace renderer
